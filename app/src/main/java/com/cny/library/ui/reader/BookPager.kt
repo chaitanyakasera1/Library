@@ -57,6 +57,8 @@ internal fun BookPager(
     state: PagerState,
     modifier: Modifier = Modifier,
     autoTurnIntervalMs: Long? = null,
+    /** False while the page is zoomed, so one-finger drags pan instead of turning. */
+    userScrollEnabled: Boolean = true,
     onAutoTurnFinished: () -> Unit = {},
     onTap: () -> Unit = {},
     pageContent: @Composable (page: Int) -> Unit,
@@ -123,6 +125,7 @@ internal fun BookPager(
         HorizontalPager(
             state = state,
             key = { it },
+            userScrollEnabled = userScrollEnabled,
             modifier = Modifier.fillMaxSize(),
         ) { Box(Modifier.fillMaxSize()) }
     }

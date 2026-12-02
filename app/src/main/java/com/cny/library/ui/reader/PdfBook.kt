@@ -2,6 +2,24 @@ package com.cny.library.ui.reader
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +51,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val MAX_BOOK_RENDER_WIDTH_PX = 2000
+/** Higher cap while zoomed in, so text stays sharp without huge bitmaps. */
+private const val MAX_ZOOMED_RENDER_WIDTH_PX = 2600
 
 /** PDF pages shown one at a time with book-style page turns (see [BookPager]). */
 @Composable
@@ -47,6 +67,10 @@ fun PdfBook(
     autoScrollDpPerSecond: Float? = null,
     onAutoScrollFinished: () -> Unit = {},
     onTap: () -> Unit = {},
+    /** Zoom to apply from outside (the zoom buttons); a new instance re-applies it. */
+    zoomRequest: ZoomRequest? = null,
+    /** Current zoom, reported whenever it changes. 1 = the margin-trimmed page fitted to screen. */
+    onZoomChanged: (Float) -> Unit = {},
 ) {
     val count = aspectRatios.size
     val state = rememberPagerState(initialPage = initialPage.coerceIn(0, (count - 1).coerceAtLeast(0))) { count }
@@ -63,7 +87,16 @@ fun PdfBook(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // Zoom on top of the trimmed fit, and pan of the open page (offset from centred).
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var settledZoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    // Fitted (unzoomed) size of each composed page, for pan limits.
+    val pageSizes = remember { mutableStateMapOf<Int, Size>() }
+    val latestOnZoom by rememberUpdatedState(onZoomChanged)
+    LaunchedEffect(Unit) { snapshotFlow { zoom }.collect { latestOnZoom(it) } }
+
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         val density = LocalDensity.current
         // Leave room at the bottom for the page indicator and reader controls.
         val margin = 8.dp
@@ -73,8 +106,89 @@ fun PdfBook(
         // Auto-scroll speed is in dp/s; in book mode it becomes "time to read one screen".
         val pageSeconds = maxHeight.value / (autoScrollDpPerSecond ?: 1f)
 
+        /** [p] kept within what lets the page edges reach, but not pass, the reading area. */
+        fun clampPan(p: Offset, z: Float, size: Size?): Offset {
+            if (size == null) return Offset.Zero
+            val lx = max(0f, (size.width * z - availW) / 2)
+            val ly = max(0f, (size.height * z - availH) / 2)
+            return Offset(p.x.coerceIn(-lx, lx), p.y.coerceIn(-ly, ly))
+        }
+
+        // Pages are centred in the reading area; zoom scales around that centre.
+        val center = with(density) { Offset(maxWidth.toPx() / 2, margin.toPx() + availH / 2) }
+
+        /** Zooms to [newZoom] so the point under [from] ends up under [to] (pinch, pan, buttons). */
+        fun transform(newZoom: Float, from: Offset, to: Offset) {
+            val z = newZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+            val newPan = (to - center) - (from - center - pan) * (z / zoom)
+            zoom = z
+            pan = clampPan(newPan, z, pageSizes[state.settledPage])
+        }
+
+        /** Where a page sits: the open page uses [pan]; others start at their top edge. */
+        fun panFor(page: Int): Offset =
+            if (page == state.settledPage) pan
+            else clampPan(Offset(pan.x, Float.MAX_VALUE), zoom, pageSizes[page])
+
+        LaunchedEffect(zoomRequest) {
+            val target = zoomRequest?.scale ?: return@LaunchedEffect
+            animate(zoom, target.coerceIn(MIN_ZOOM, MAX_ZOOM), animationSpec = tween(150)) { v, _ ->
+                transform(v, center, center)
+            }
+            if (zoom <= MIN_ZOOM + 0.01f) pan = Offset.Zero
+            settledZoom = zoom
+        }
+        // A new page opens at its top, keeping the sideways position.
+        LaunchedEffect(state) {
+            snapshotFlow { state.settledPage }.drop(1).collect { page ->
+                pan = clampPan(Offset(pan.x, Float.MAX_VALUE), zoom, pageSizes[page])
+            }
+        }
+
         BookPager(
             state = state,
+            userScrollEnabled = zoom <= MIN_ZOOM + 0.01f,
+            modifier = Modifier.pointerInput(availW, availH) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var multiTouch = false
+                    var panning = false
+                    do {
+                        // Initial pass: seen before the pager, so pinches and zoomed drags
+                        // are claimed here instead of turning the page.
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2) {
+                            multiTouch = true
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (centroid != Offset.Unspecified) {
+                                transform(zoom * event.calculateZoom(), centroid - event.calculatePan(), centroid)
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (multiTouch) {
+                            // The finger left after a pinch must not tap or turn.
+                            event.changes.forEach { it.consume() }
+                        } else if (pressed == 1 && zoom > MIN_ZOOM + 0.01f) {
+                            val change = event.changes.first { it.pressed }
+                            if (!panning && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                panning = true
+                            }
+                            if (panning) {
+                                pan = clampPan(pan + (change.position - change.previousPosition), zoom, pageSizes[state.settledPage])
+                                change.consume()
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (multiTouch) {
+                        // Snap back to the plain fit when pinched (almost) all the way out.
+                        if (zoom < MIN_ZOOM + 0.03f) {
+                            zoom = MIN_ZOOM
+                            pan = Offset.Zero
+                        }
+                        settledZoom = zoom
+                    }
+                }
+            },
             autoTurnIntervalMs = autoScrollDpPerSecond?.let { (pageSeconds * 1000).toLong() },
             onAutoTurnFinished = onAutoScrollFinished,
             onTap = onTap,
@@ -86,8 +200,13 @@ fun PdfBook(
             val ratio = aspectRatios[page] * c.height / c.width
             val w = min(availW, availH / ratio)
             val h = w * ratio
-            // Render the whole page wide enough that the trimmed part fills w at full sharpness.
-            val renderWidth = min((w / c.width).roundToInt(), MAX_BOOK_RENDER_WIDTH_PX).coerceAtLeast(1)
+            SideEffect { pageSizes[page] = Size(w, h) }
+            DisposableEffect(page) { onDispose { pageSizes.remove(page) } }
+            // Render the whole page wide enough that the trimmed part fills w at full sharpness,
+            // times the zoom for the open page (neighbours stay at the plain fit to save memory).
+            val pageZoom = if (page == state.settledPage) settledZoom else 1f
+            val cap = if (pageZoom > 1f) MAX_ZOOMED_RENDER_WIDTH_PX else MAX_BOOK_RENDER_WIDTH_PX
+            val renderWidth = min((w / c.width * pageZoom).roundToInt(), cap).coerceAtLeast(1)
             LaunchedEffect(page) {
                 // First pass at screen width just to find where the content is.
                 val probe = renderPage(page, availW.roundToInt().coerceAtLeast(1)) ?: return@LaunchedEffect
@@ -109,6 +228,13 @@ fun PdfBook(
                 Box(
                     Modifier
                         .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            val p = panFor(page)
+                            translationX = p.x
+                            translationY = p.y
+                        }
                         .shadow(1.dp)
                         .background(Color.White)
                 ) {

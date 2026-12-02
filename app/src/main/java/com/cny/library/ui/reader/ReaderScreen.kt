@@ -159,17 +159,14 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Filled.AutoStories, contentDescription = "Book page turning")
                         }
-                        // Zoom isn't available while turning PDF pages like a book.
-                        if (readerMode || !bookMode) {
-                            FilledTonalIconToggleButton(
-                                checked = showZoom,
-                                onCheckedChange = { showZoom = it },
-                            ) {
-                                Icon(
-                                    if (readerMode) Icons.Filled.FormatSize else Icons.Filled.ZoomIn,
-                                    contentDescription = if (readerMode) "Text size" else "Zoom controls",
-                                )
-                            }
+                        FilledTonalIconToggleButton(
+                            checked = showZoom,
+                            onCheckedChange = { showZoom = it },
+                        ) {
+                            Icon(
+                                if (readerMode) Icons.Filled.FormatSize else Icons.Filled.ZoomIn,
+                                contentDescription = if (readerMode) "Text size" else "Zoom controls",
+                            )
                         }
                         FilledTonalIconToggleButton(
                             checked = showAutoScroll,
@@ -239,6 +236,8 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                                 tapFeedback++
                             }
                         },
+                        zoomRequest = zoomRequest,
+                        onZoomChanged = { zoom = it },
                     )
                 } else {
                     PdfPages(
@@ -294,7 +293,7 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AnimatedVisibility(
-                                visible = showZoom && (readerMode || !bookMode),
+                                visible = showZoom,
                                 enter = scaleIn() + fadeIn(),
                                 exit = scaleOut() + fadeOut(),
                             ) {
