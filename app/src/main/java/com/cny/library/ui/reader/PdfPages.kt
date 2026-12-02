@@ -2,15 +2,9 @@ package com.cny.library.ui.reader
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.MutatePriority
 import com.cny.library.data.shelf.ReadingPosition
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -210,46 +204,12 @@ fun PdfPages(
             }
         }
 
-        // Auto-scroll: a frame-driven scroll that pauses while the user drags/flings
-        // and resumes afterwards. Speed changes apply live without restarting.
-        val speedPxPerSecond = autoScrollDpPerSecond?.let { with(density) { it.dp.toPx() } }
-        val latestSpeed by rememberUpdatedState(speedPxPerSecond)
-        val latestOnFinished by rememberUpdatedState(onAutoScrollFinished)
-        LaunchedEffect(speedPxPerSecond != null) {
-            if (speedPxPerSecond == null) return@LaunchedEffect
-            while (true) {
-                snapshotFlow { listState.isScrollInProgress || pinching || zoomAnimations > 0 }
-                    .first { !it }
-                if (!listState.canScrollForward) {
-                    latestOnFinished()
-                    return@LaunchedEffect
-                }
-                try {
-                    listState.scroll(MutatePriority.Default) {
-                        var lastFrame = withFrameNanos { it }
-                        var pending = 0f
-                        while (listState.canScrollForward && !pinching && zoomAnimations == 0) {
-                            val frame = withFrameNanos { it }
-                            pending += (latestSpeed ?: 0f) * (frame - lastFrame) / 1_000_000_000f
-                            lastFrame = frame
-                            val whole = pending.toInt()
-                            if (whole > 0) {
-                                scrollBy(whole.toFloat())
-                                pending -= whole
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    // Interrupted by the user touching the list or by zoom: stop only if we
-                    // were cancelled ourselves.
-                    currentCoroutineContext().ensureActive()
-                    // Wait a frame before retrying. Retrying straight away spins forever:
-                    // whoever interrupted us has not started yet, so scroll() keeps failing
-                    // immediately and they never get the main thread to start.
-                    withFrameNanos { }
-                }
-            }
-        }
+        AutoScrollEffect(
+            listState = listState,
+            pxPerSecond = autoScrollDpPerSecond?.let { with(density) { it.dp.toPx() } },
+            onFinished = onAutoScrollFinished,
+            isBlocked = { pinching || zoomAnimations > 0 },
+        )
 
         val currentPage by remember {
             derivedStateOf {

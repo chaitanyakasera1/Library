@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChromeReaderMode
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cny.library.data.shelf.ReadingPosition
 import kotlinx.coroutines.delay
 
 /** Auto-scroll speed at 1×, in dp per second. */
@@ -63,6 +66,14 @@ private const val PANEL_AUTO_HIDE_MS = 3000L
 fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val speed by viewModel.autoScrollSpeed.collectAsStateWithLifecycle()
+    val readerMode by viewModel.readerMode.collectAsStateWithLifecycle()
+    val reflow by viewModel.reflow.collectAsStateWithLifecycle()
+    val textSize by viewModel.textSize.collectAsStateWithLifecycle()
+    val serif by viewModel.serif.collectAsStateWithLifecycle()
+    // 0-based page reader mode opens at (-1 = the book's saved position).
+    var reflowStartPage by rememberSaveable { mutableIntStateOf(-1) }
+    // Where the PDF view resumes after leaving reader mode (null = the book's saved position).
+    var pdfResume by remember { mutableStateOf<ReadingPosition?>(null) }
     var showAutoScroll by rememberSaveable { mutableStateOf(false) }
     var playing by rememberSaveable { mutableStateOf(false) }
     var currentPage by rememberSaveable { mutableIntStateOf(1) }
@@ -109,12 +120,31 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    if (state is ReaderUiState.Ready) {
+                    val ready = state as? ReaderUiState.Ready
+                    if (ready != null) {
+                        FilledTonalIconToggleButton(
+                            checked = readerMode,
+                            onCheckedChange = { on ->
+                                playing = false
+                                val page = currentPage - 1
+                                if (on) {
+                                    reflowStartPage = page
+                                } else {
+                                    pdfResume = ReadingPosition(page, 0f, pageProgress(page, ready.aspectRatios.size))
+                                }
+                                viewModel.setReaderMode(on)
+                            },
+                        ) {
+                            Icon(Icons.Filled.ChromeReaderMode, contentDescription = "Reader mode")
+                        }
                         FilledTonalIconToggleButton(
                             checked = showZoom,
                             onCheckedChange = { showZoom = it },
                         ) {
-                            Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom controls")
+                            Icon(
+                                if (readerMode) Icons.Filled.FormatSize else Icons.Filled.ZoomIn,
+                                contentDescription = if (readerMode) "Text size" else "Zoom controls",
+                            )
                         }
                         FilledTonalIconToggleButton(
                             checked = showAutoScroll,
@@ -145,11 +175,34 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                         .align(Alignment.Center)
                         .padding(24.dp),
                 )
-                is ReaderUiState.Ready -> {
+                is ReaderUiState.Ready -> Box(Modifier.fillMaxSize()) { if (readerMode) {
+                    val startPage = if (reflowStartPage >= 0) reflowStartPage else s.initialPosition.page
+                    LaunchedEffect(Unit) { viewModel.startReflow(startPage) }
+                    ReflowText(
+                        content = reflow,
+                        startPage = startPage,
+                        textSize = textSize,
+                        serif = serif,
+                        onPageChanged = { page ->
+                            currentPage = page + 1
+                            viewModel.onPositionChanged(
+                                ReadingPosition(page, 0f, pageProgress(page, s.aspectRatios.size))
+                            )
+                        },
+                        autoScrollDpPerSecond = if (playing) BASE_AUTO_SCROLL_DP_PER_SECOND * speed else null,
+                        onAutoScrollFinished = { playing = false },
+                        onTap = {
+                            if (showAutoScroll) {
+                                playing = !playing
+                                tapFeedback++
+                            }
+                        },
+                    )
+                } else {
                     PdfPages(
                         aspectRatios = s.aspectRatios,
                         renderPage = viewModel::renderPage,
-                        initialPosition = s.initialPosition,
+                        initialPosition = pdfResume ?: s.initialPosition,
                         onPositionChanged = viewModel::onPositionChanged,
                         onPageChanged = { currentPage = it },
                         autoScrollDpPerSecond = if (playing) BASE_AUTO_SCROLL_DP_PER_SECOND * speed else null,
@@ -163,6 +216,7 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                         zoomRequest = zoomRequest,
                         onZoomChanged = { zoom = it },
                     )
+                }
 
                     AnimatedVisibility(
                         visible = showTapBadge,
@@ -202,12 +256,21 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                                 enter = scaleIn() + fadeIn(),
                                 exit = scaleOut() + fadeOut(),
                             ) {
-                                ZoomControls(
-                                    zoom = zoom,
-                                    onZoomOut = { zoomRequest = ZoomRequest(steppedZoom(zoom, up = false)) },
-                                    onZoomIn = { zoomRequest = ZoomRequest(steppedZoom(zoom, up = true)) },
-                                    onReset = { zoomRequest = ZoomRequest(1f) },
-                                )
+                                if (readerMode) {
+                                    TextSettingsControls(
+                                        textSize = textSize,
+                                        serif = serif,
+                                        onTextSizeChange = viewModel::setTextSize,
+                                        onSerifChange = viewModel::setSerif,
+                                    )
+                                } else {
+                                    ZoomControls(
+                                        zoom = zoom,
+                                        onZoomOut = { zoomRequest = ZoomRequest(steppedZoom(zoom, up = false)) },
+                                        onZoomIn = { zoomRequest = ZoomRequest(steppedZoom(zoom, up = true)) },
+                                        onReset = { zoomRequest = ZoomRequest(1f) },
+                                    )
+                                }
                             }
                             AnimatedVisibility(
                                 visible = showAutoScroll && !panelExpanded,
@@ -245,6 +308,9 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
         }
     }
 }
+
+private fun pageProgress(page: Int, total: Int): Float =
+    if (total <= 1) 1f else (page.toFloat() / (total - 1)).coerceIn(0f, 1f)
 
 @Composable
 private fun PageIndicator(current: Int, total: Int) {
