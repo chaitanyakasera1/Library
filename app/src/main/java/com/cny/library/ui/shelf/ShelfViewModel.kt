@@ -28,27 +28,43 @@ class ShelfViewModel(
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
 
+    /** Books that should be opened in the reader right away (e.g. a single PDF shared to the app). */
+    private val _openBook = Channel<Book>(Channel.BUFFERED)
+    val openBook: Flow<Book> = _openBook.receiveAsFlow()
+
     fun coverFile(book: Book) = shelf.coverFile(book.id)
 
-    fun addPdfs(uris: List<Uri>) {
+    /**
+     * Copies the PDFs onto the shelf. With [openIfSingle], a single successfully added book is
+     * opened in the reader instead of just showing a confirmation.
+     */
+    fun addPdfs(uris: List<Uri>, openIfSingle: Boolean = false) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _importing.value = true
             val errors = mutableListOf<String>()
-            var added = 0
+            val added = mutableListOf<Book>()
             for (uri in uris) {
                 shelf.importPdf(uri)
-                    .onSuccess { added++ }
+                    .onSuccess { added += it }
                     .onFailure { errors += it.message ?: "Import failed" }
             }
             _importing.value = false
-            when {
-                errors.isEmpty() -> _messages.send(
-                    if (added == 1) "Added to your shelf" else "Added $added books to your shelf"
-                )
-                added == 0 && errors.size == 1 -> _messages.send(errors.first())
-                else -> _messages.send("Added $added, couldn't add ${errors.size}: ${errors.first()}")
+            if (openIfSingle && uris.size == 1 && added.size == 1) {
+                _openBook.send(added.single())
+                return@launch
             }
+            reportImport(added.size, errors)
+        }
+    }
+
+    private suspend fun reportImport(added: Int, errors: List<String>) {
+        when {
+            errors.isEmpty() -> _messages.send(
+                if (added == 1) "Added to your shelf" else "Added $added books to your shelf"
+            )
+            added == 0 && errors.size == 1 -> _messages.send(errors.first())
+            else -> _messages.send("Added $added, couldn't add ${errors.size}: ${errors.first()}")
         }
     }
 
