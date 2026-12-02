@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -26,7 +27,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -102,64 +102,89 @@ internal fun BookPager(
                 }
             }
     ) {
-        HorizontalPager(
-            state = state,
-            beyondViewportPageCount = 1,
-            key = { it },
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            // 0 = this page is open; -1..0 = being turned away to the left (on top);
-            // 0..1 = the next page, lying underneath and being revealed.
-            val offset = (page - state.currentPage) - state.currentPageOffsetFraction
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .zIndex(if (offset < 0f) 1f else 0f)
-                    .graphicsLayer {
-                        // Cancel the pager's sideways slide so pages stay stacked like paper.
-                        translationX = -offset * size.width
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                        rotationY = if (offset < 0f) offset * 90f else 0f
-                        cameraDistance = 14f * density
-                    }
-                    .background(paper)
-                    .drawWithContent {
-                        drawContent()
-                        // Shadow from the page lifting over this one / shading on the turning page.
-                        val shade = when {
-                            offset > 0f -> 0.45f * offset.coerceAtMost(1f)
-                            offset < 0f -> 0.3f * offset.absoluteValue.coerceAtMost(1f)
-                            else -> 0f
-                        }
-                        if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
-                    }
-            ) {
-                pageContent(page)
-                // Gutter: the page curving into the spine.
-                Box(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxHeight()
-                        .width(28.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Black.copy(alpha = if (dark) 0.35f else 0.14f), Color.Transparent)
-                            )
-                        )
-                )
-                // Fore-edge: a thin hint of the stacked pages on the right.
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .width(6.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.25f else 0.08f))
-                            )
-                        )
+        // The pager only drives gestures and state; its pages are empty. The sheets are drawn
+        // here in a fixed order so the page being turned is always on top of the one underneath
+        // (zIndex inside pager items can't reorder them, and the pager draws later pages last).
+        val current = state.currentPage
+        for (page in listOf(current + 1, current, current - 1)) {
+            if (page !in 0 until state.pageCount) continue
+            key(page) {
+                BookSheet(
+                    page = page,
+                    // 0 = this page is open; -1..0 = being turned away to the left (on top);
+                    // 0..1 = the next page, lying underneath and being revealed.
+                    offset = { (page - state.currentPage) - state.currentPageOffsetFraction },
+                    paper = paper,
+                    dark = dark,
+                    content = pageContent,
                 )
             }
         }
+        HorizontalPager(
+            state = state,
+            key = { it },
+            modifier = Modifier.fillMaxSize(),
+        ) { Box(Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun BookSheet(
+    page: Int,
+    offset: () -> Float,
+    paper: Color,
+    dark: Boolean,
+    content: @Composable (page: Int) -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val o = offset()
+                // Pages not taking part in the current turn stay hidden (but composed, so the
+                // next page is already rendered when the turn starts).
+                alpha = if (o > -1f && o < 1f) 1f else 0f
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                rotationY = if (o < 0f) o * 90f else 0f
+                cameraDistance = 14f * density
+            }
+            .background(paper)
+            .drawWithContent {
+                drawContent()
+                // Shadow from the page lifting over this one / shading on the turning page.
+                val o = offset()
+                val shade = when {
+                    o > 0f -> 0.45f * o.coerceAtMost(1f)
+                    o < 0f -> 0.3f * o.absoluteValue.coerceAtMost(1f)
+                    else -> 0f
+                }
+                if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
+            }
+    ) {
+        content(page)
+        // Gutter: the page curving into the spine.
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(28.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Black.copy(alpha = if (dark) 0.35f else 0.14f), Color.Transparent)
+                    )
+                )
+        )
+        // Fore-edge: a thin hint of the stacked pages on the right.
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(6.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = if (dark) 0.25f else 0.08f))
+                    )
+                )
+        )
     }
 }
