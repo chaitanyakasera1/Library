@@ -1,34 +1,33 @@
 package com.cny.library.ui.shelf
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.font.FontWeight
+import com.cny.library.ui.menu.AppDrawer
+import com.cny.library.ui.menu.LibraryStats
+import com.cny.library.ui.menu.MenuItem
+import com.cny.library.ui.theme.AmberLight
+import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -41,39 +40,32 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.FontFamily
+import com.cny.library.ui.theme.Ink
+import com.cny.library.ui.theme.Parchment
+import com.cny.library.ui.theme.Walnut
+import com.cny.library.ui.theme.WalnutDark
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cny.library.data.shelf.Book
-import com.cny.library.ui.theme.PlankBottom
-import com.cny.library.ui.theme.PlankTop
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.absoluteValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShelfScreen(
     viewModel: ShelfViewModel,
     onOpenBook: (Book) -> Unit,
+    onOpenSettings: () -> Unit,
     onLoggedOut: () -> Unit,
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -81,6 +73,36 @@ fun ShelfScreen(
     val importing by viewModel.importing.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingRemoval by remember { mutableStateOf<Book?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val allBooks = books.orEmpty()
+    val stats = remember(allBooks) {
+        LibraryStats(
+            total = allBooks.size,
+            reading = allBooks.count { it.isOpened && !it.isFinished },
+            finished = allBooks.count { it.isFinished },
+        )
+    }
+    val continueBook = remember(allBooks) {
+        allBooks.filter { it.isOpened && !it.isFinished }.maxByOrNull { it.lastOpenedAt }
+    }
+
+    val onMenuItemClick: (MenuItem) -> Unit = { item ->
+        scope.launch { drawerState.close() }
+        when (item) {
+            MenuItem.Shelf -> Unit
+            MenuItem.ContinueReading ->
+                if (continueBook != null) onOpenBook(continueBook)
+                else scope.launch { snackbarHostState.showSnackbar("Open a book to start reading") }
+            MenuItem.About -> showAbout = true
+            MenuItem.Settings -> onOpenSettings()
+            MenuItem.Favorites,
+            MenuItem.Collections,
+            MenuItem.Help -> scope.launch { snackbarHostState.showSnackbar("${item.label} is coming soon") }
+        }
+    }
 
     val pickPdfs = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -90,57 +112,89 @@ fun ShelfScreen(
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("My Shelf")
-                            user?.let {
-                                Text(
-                                    "Hi, ${it.name}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { viewModel.logout(onLoggedOut) }) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Log out")
-                        }
-                    },
-                )
-                if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { pickPdfs.launch(arrayOf("application/pdf")) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("Add PDF") },
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            AppDrawer(
+                user = user,
+                stats = stats,
+                selected = MenuItem.Shelf,
+                continueReadingTitle = continueBook?.title,
+                onItemClick = onMenuItemClick,
+                onLogout = {
+                    scope.launch { drawerState.close() }
+                    viewModel.logout(onLoggedOut)
+                },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        val current = books
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when {
-                current == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                current.isEmpty() -> EmptyShelf()
-                else -> Bookshelf(
-                    books = current,
-                    coverFile = viewModel::coverFile,
-                    onOpen = onOpenBook,
-                    onLongPress = { pendingRemoval = it },
+    ) {
+        Scaffold(
+            topBar = {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = WalnutDark,
+                            titleContentColor = Parchment,
+                            navigationIconContentColor = Parchment,
+                        ),
+                        title = {
+                            Column {
+                                Text("My Shelf", fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
+                                user?.let {
+                                    Text(
+                                        "Hi, ${it.name}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AmberLight,
+                                    )
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Filled.Menu, contentDescription = "Open menu")
+                            }
+                        },
+                    )
+                    if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { pickPdfs.launch(arrayOf("application/pdf")) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("Add PDF") },
                 )
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            val current = books
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when {
+                    current == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    current.isEmpty() -> EmptyShelf(viewModel::coverFile)
+                    else -> Bookcase(
+                        books = current,
+                        coverFile = viewModel::coverFile,
+                        onOpen = onOpenBook,
+                        onLongPress = { pendingRemoval = it },
+                    )
+                }
             }
         }
+    }
+
+    if (showAbout) {
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+            title = { Text("Library") },
+            text = { Text("Version 1.0\n\nYour personal shelf for PDFs stored on this device.") },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("OK") } },
+        )
     }
 
     pendingRemoval?.let { book ->
@@ -161,167 +215,39 @@ fun ShelfScreen(
     }
 }
 
+/** Empty bookcase with a parchment note pinned in front. */
 @Composable
-private fun EmptyShelf() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            Icons.AutoMirrored.Filled.MenuBook,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-            modifier = Modifier.size(64.dp),
-        )
-        Spacer(Modifier.height(16.dp))
-        Text("Your shelf is empty", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Tap \"Add PDF\" to put a book from your device on the shelf.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(32.dp))
-        repeat(2) {
-            Spacer(Modifier.height(56.dp))
-            ShelfPlank()
-        }
-    }
-}
-
-@Composable
-private fun Bookshelf(
-    books: List<Book>,
-    coverFile: (Book) -> File,
-    onOpen: (Book) -> Unit,
-    onLongPress: (Book) -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = ((maxWidth - 32.dp) / 112.dp).toInt().coerceAtLeast(3)
-        val rows = remember(books, columns) { books.chunked(columns) }
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            itemsIndexed(rows, key = { _, row -> row.first().id }) { _, row ->
-                ShelfRow(row, columns, coverFile, onOpen, onLongPress)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShelfRow(
-    row: List<Book>,
-    columns: Int,
-    coverFile: (Book) -> File,
-    onOpen: (Book) -> Unit,
-    onLongPress: (Book) -> Unit,
-) {
-    Column {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            for (i in 0 until columns) {
-                Box(Modifier.weight(1f)) {
-                    row.getOrNull(i)?.let { book ->
-                        BookCover(book, coverFile(book), { onOpen(book) }, { onLongPress(book) })
-                    }
-                }
-            }
-        }
-        ShelfPlank()
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            for (i in 0 until columns) {
-                Box(Modifier.weight(1f)) {
-                    row.getOrNull(i)?.let { book ->
-                        Text(
-                            book.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun BookCover(book: Book, cover: File, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val image by produceState<ImageBitmap?>(null, cover) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(cover.path)?.asImageBitmap() }.getOrNull()
-        }
-    }
-    val shape = RoundedCornerShape(topStart = 2.dp, topEnd = 6.dp, bottomEnd = 6.dp, bottomStart = 2.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(0.7f)
-            .shadow(6.dp, shape)
-            .clip(shape)
-            .background(fallbackColor(book.id))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-    ) {
-        image?.let {
-            Image(
-                bitmap = it,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } ?: Text(
-            book.title,
-            color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis,
+private fun EmptyShelf(coverFile: (Book) -> File) {
+    Box(Modifier.fillMaxSize()) {
+        Bookcase(books = emptyList(), coverFile = coverFile, onOpen = {}, onLongPress = {})
+        Surface(
+            color = Parchment,
+            shape = RoundedCornerShape(4.dp),
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(8.dp),
-        )
-        // Spine highlight on the left edge
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color.Black.copy(alpha = 0.25f),
-                        0.06f to Color.Transparent,
-                    )
+                .padding(horizontal = 40.dp),
+        ) {
+            Column(
+                Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    tint = Walnut,
+                    modifier = Modifier.size(40.dp),
                 )
-        )
+                Spacer(Modifier.height(10.dp))
+                Text("Your shelf is empty", style = MaterialTheme.typography.titleMedium, color = Ink, fontFamily = FontFamily.Serif)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tap \"Add PDF\" to put a book from your device on the shelf.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Ink.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
-
-@Composable
-private fun ShelfPlank() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(14.dp)
-            .shadow(4.dp, RoundedCornerShape(3.dp))
-            .background(Brush.verticalGradient(listOf(PlankTop, PlankBottom)))
-    )
-}
-
-private val fallbackPalette = listOf(
-    Color(0xFF6D4C41), Color(0xFF455A64), Color(0xFF6B7F5E), Color(0xFF8D5A3B), Color(0xFF5C4B7A),
-)
-
-private fun fallbackColor(id: String) = fallbackPalette[id.hashCode().absoluteValue % fallbackPalette.size]
