@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.ChromeReaderMode
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Pause
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cny.library.data.settings.PageStyle
 import com.cny.library.data.shelf.ReadingPosition
 import kotlinx.coroutines.delay
 
@@ -70,6 +72,8 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
     val reflow by viewModel.reflow.collectAsStateWithLifecycle()
     val textSize by viewModel.textSize.collectAsStateWithLifecycle()
     val serif by viewModel.serif.collectAsStateWithLifecycle()
+    val pageStyle by viewModel.pageStyle.collectAsStateWithLifecycle()
+    val bookMode = pageStyle == PageStyle.Book
     // 0-based page reader mode opens at (-1 = the book's saved position).
     var reflowStartPage by rememberSaveable { mutableIntStateOf(-1) }
     // Where the PDF view resumes after leaving reader mode (null = the book's saved position).
@@ -138,13 +142,34 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                             Icon(Icons.Filled.ChromeReaderMode, contentDescription = "Reader mode")
                         }
                         FilledTonalIconToggleButton(
-                            checked = showZoom,
-                            onCheckedChange = { showZoom = it },
+                            checked = bookMode,
+                            onCheckedChange = { book ->
+                                playing = false
+                                val page = currentPage - 1
+                                // Reopen at the page being read in the other layout.
+                                if (readerMode) {
+                                    reflowStartPage = page
+                                } else {
+                                    pdfResume = ReadingPosition(page, 0f, pageProgress(page, ready.aspectRatios.size))
+                                    showZoom = false
+                                    zoom = 1f
+                                }
+                                viewModel.setPageStyle(if (book) PageStyle.Book else PageStyle.Scroll)
+                            },
                         ) {
-                            Icon(
-                                if (readerMode) Icons.Filled.FormatSize else Icons.Filled.ZoomIn,
-                                contentDescription = if (readerMode) "Text size" else "Zoom controls",
-                            )
+                            Icon(Icons.Filled.AutoStories, contentDescription = "Book page turning")
+                        }
+                        // Zoom isn't available while turning PDF pages like a book.
+                        if (readerMode || !bookMode) {
+                            FilledTonalIconToggleButton(
+                                checked = showZoom,
+                                onCheckedChange = { showZoom = it },
+                            ) {
+                                Icon(
+                                    if (readerMode) Icons.Filled.FormatSize else Icons.Filled.ZoomIn,
+                                    contentDescription = if (readerMode) "Text size" else "Zoom controls",
+                                )
+                            }
                         }
                         FilledTonalIconToggleButton(
                             checked = showAutoScroll,
@@ -154,7 +179,7 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                                 panelExpanded = open
                             },
                         ) {
-                            Icon(Icons.Filled.Speed, contentDescription = "Auto-scroll")
+                            Icon(Icons.Filled.Speed, contentDescription = if (bookMode) "Auto page turn" else "Auto-scroll")
                         }
                     }
                 },
@@ -189,6 +214,23 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                                 ReadingPosition(page, 0f, pageProgress(page, s.aspectRatios.size))
                             )
                         },
+                        autoScrollDpPerSecond = if (playing) BASE_AUTO_SCROLL_DP_PER_SECOND * speed else null,
+                        onAutoScrollFinished = { playing = false },
+                        onTap = {
+                            if (showAutoScroll) {
+                                playing = !playing
+                                tapFeedback++
+                            }
+                        },
+                        bookMode = bookMode,
+                    )
+                } else if (bookMode) {
+                    PdfBook(
+                        aspectRatios = s.aspectRatios,
+                        renderPage = viewModel::renderPage,
+                        initialPage = (pdfResume ?: s.initialPosition).page,
+                        onPositionChanged = viewModel::onPositionChanged,
+                        onPageChanged = { currentPage = it },
                         autoScrollDpPerSecond = if (playing) BASE_AUTO_SCROLL_DP_PER_SECOND * speed else null,
                         onAutoScrollFinished = { playing = false },
                         onTap = {
@@ -252,7 +294,7 @@ fun ReaderScreen(viewModel: ReaderViewModel, onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AnimatedVisibility(
-                                visible = showZoom,
+                                visible = showZoom && (readerMode || !bookMode),
                                 enter = scaleIn() + fadeIn(),
                                 exit = scaleOut() + fadeOut(),
                             ) {

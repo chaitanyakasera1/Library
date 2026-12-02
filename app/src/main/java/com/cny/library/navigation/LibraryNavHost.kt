@@ -20,6 +20,7 @@ import com.cny.library.ui.auth.LoginScreen
 import com.cny.library.ui.auth.SignupScreen
 import com.cny.library.ui.reader.ReaderScreen
 import com.cny.library.ui.reader.ReaderViewModel
+import com.cny.library.ui.settings.SettingsScreen
 import com.cny.library.ui.shelf.ShelfScreen
 import com.cny.library.ui.shelf.ShelfViewModel
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,7 @@ object Routes {
     const val LOGIN = "login"
     const val SIGNUP = "signup"
     const val SHELF = "shelf"
+    const val SETTINGS = "settings"
     const val BOOK_ID = "bookId"
     const val READER = "reader/{$BOOK_ID}"
     fun reader(bookId: String) = "reader/$bookId"
@@ -101,11 +103,18 @@ fun LibraryNavHost(
             ShelfScreen(
                 viewModel = shelfViewModel,
                 onOpenBook = { book -> navController.navigate(Routes.reader(book.id)) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                 onLoggedOut = {
                     navController.navigate(Routes.LOGIN) {
                         popUpTo(navController.graph.id) { inclusive = true }
                     }
                 },
+            )
+        }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                preferences = container.readerPreferences,
+                onBack = { navController.popBackStack() },
             )
         }
         composable(

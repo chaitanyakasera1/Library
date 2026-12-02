@@ -5,6 +5,7 @@ import android.util.LruCache
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cny.library.data.settings.PageStyle
 import com.cny.library.data.settings.ReaderPreferences
 import com.cny.library.data.shelf.ReadingPosition
 import com.cny.library.data.shelf.ShelfRepository
@@ -65,6 +66,7 @@ class ReaderViewModel(
     val readerMode: StateFlow<Boolean> = preferences.readerMode
     val textSize: StateFlow<Float> = preferences.textSize
     val serif: StateFlow<Boolean> = preferences.serif
+    val pageStyle: StateFlow<PageStyle> = preferences.pageStyle
 
     private val _reflow = MutableStateFlow<ReflowContent?>(null)
     val reflow: StateFlow<ReflowContent?> = _reflow.asStateFlow()
@@ -119,6 +121,7 @@ class ReaderViewModel(
     fun setReaderMode(enabled: Boolean) = preferences.setReaderMode(enabled)
     fun setTextSize(size: Float) = preferences.setTextSize(size)
     fun setSerif(serif: Boolean) = preferences.setSerif(serif)
+    fun setPageStyle(style: PageStyle) = preferences.setPageStyle(style)
 
     /**
      * Starts extracting the book's text for reader mode (once). Extraction begins at

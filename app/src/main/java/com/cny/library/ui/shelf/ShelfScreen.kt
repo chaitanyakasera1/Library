@@ -65,6 +65,7 @@ import java.io.File
 fun ShelfScreen(
     viewModel: ShelfViewModel,
     onOpenBook: (Book) -> Unit,
+    onOpenSettings: () -> Unit,
     onLoggedOut: () -> Unit,
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -96,9 +97,9 @@ fun ShelfScreen(
                 if (continueBook != null) onOpenBook(continueBook)
                 else scope.launch { snackbarHostState.showSnackbar("Open a book to start reading") }
             MenuItem.About -> showAbout = true
+            MenuItem.Settings -> onOpenSettings()
             MenuItem.Favorites,
             MenuItem.Collections,
-            MenuItem.Settings,
             MenuItem.Help -> scope.launch { snackbarHostState.showSnackbar("${item.label} is coming soon") }
         }
     }

@@ -70,8 +70,10 @@ fun ReflowText(
     autoScrollDpPerSecond: Float? = null,
     onAutoScrollFinished: () -> Unit = {},
     onTap: () -> Unit = {},
+    /** Lay the text out in pages turned sideways like a book, instead of one long scroll. */
+    bookMode: Boolean = false,
 ) {
-    val background = MaterialTheme.colorScheme.surface
+    val background = if (bookMode) bookPaperColor() else MaterialTheme.colorScheme.surface
     Box(modifier.fillMaxSize().background(background)) {
         when {
             content == null -> Preparing(null)
@@ -81,6 +83,10 @@ fun ReflowText(
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
             )
             startPage !in content.readyPages && content.totalPages > 0 -> Preparing(content)
+            bookMode -> ReflowBook(
+                content, startPage, textSize, serif, onPageChanged,
+                autoScrollDpPerSecond, onAutoScrollFinished, onTap,
+            )
             else -> ReflowList(
                 content, startPage, textSize, serif, onPageChanged,
                 autoScrollDpPerSecond, onAutoScrollFinished, onTap,
@@ -183,7 +189,7 @@ private fun ReflowList(
     }
 }
 
-private class ReflowStyles(size: Float, family: FontFamily) {
+internal class ReflowStyles(size: Float, family: FontFamily) {
     val paragraph = TextStyle(
         fontFamily = family,
         fontSize = size.sp,

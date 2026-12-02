@@ -64,7 +64,7 @@ enum class MenuItem(
     ContinueReading("Continue reading", Icons.Filled.AutoStories, MenuSection.Library),
     Favorites("Favorites", Icons.Filled.Favorite, MenuSection.Library, comingSoon = true),
     Collections("Collections", Icons.Filled.CollectionsBookmark, MenuSection.Library, comingSoon = true),
-    Settings("Settings", Icons.Filled.Settings, MenuSection.App, comingSoon = true),
+    Settings("Settings", Icons.Filled.Settings, MenuSection.App),
     Help("Help & feedback", Icons.AutoMirrored.Filled.HelpOutline, MenuSection.App, comingSoon = true),
     About("About", Icons.Filled.Info, MenuSection.App),
 }

@@ -53,6 +53,26 @@ class ReaderPreferences(context: Context) {
         prefs.edit { putBoolean(KEY_SERIF, serif) }
     }
 
+    private val _pageStyle = MutableStateFlow(
+        PageStyle.entries.firstOrNull { it.name == prefs.getString(KEY_PAGE_STYLE, null) } ?: PageStyle.Scroll
+    )
+    /** How pages move: a continuous vertical scroll, or book-style horizontal page turns. */
+    val pageStyle: StateFlow<PageStyle> = _pageStyle.asStateFlow()
+
+    fun setPageStyle(style: PageStyle) {
+        _pageStyle.value = style
+        prefs.edit { putString(KEY_PAGE_STYLE, style.name) }
+    }
+
+    /** Puts every reading setting back to its factory default. */
+    fun resetToDefaults() {
+        setAutoScrollSpeed(DEFAULT_SPEED)
+        setReaderMode(false)
+        setTextSize(DEFAULT_TEXT_SIZE)
+        setSerif(true)
+        setPageStyle(PageStyle.Scroll)
+    }
+
     companion object {
         const val MIN_SPEED = 0.5f
         const val MAX_SPEED = 5f
@@ -65,5 +85,13 @@ class ReaderPreferences(context: Context) {
         private const val KEY_READER_MODE = "reader_mode"
         private const val KEY_TEXT_SIZE = "text_size"
         private const val KEY_SERIF = "serif"
+        private const val KEY_PAGE_STYLE = "page_style"
     }
+}
+
+enum class PageStyle {
+    /** Pages stacked top to bottom, scrolled continuously. */
+    Scroll,
+    /** One page at a time, turned sideways like a paper book. */
+    Book,
 }
