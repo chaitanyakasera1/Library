@@ -24,11 +24,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth as fillWidth
+import androidx.compose.ui.text.font.FontWeight
+import com.cny.library.ui.menu.AppDrawer
+import com.cny.library.ui.menu.LibraryStats
+import com.cny.library.ui.menu.MenuItem
+import com.cny.library.ui.theme.AmberLight
+import com.cny.library.ui.theme.Sage
+import com.cny.library.ui.theme.Amber
+import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -81,6 +97,36 @@ fun ShelfScreen(
     val importing by viewModel.importing.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingRemoval by remember { mutableStateOf<Book?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val allBooks = books.orEmpty()
+    val stats = remember(allBooks) {
+        LibraryStats(
+            total = allBooks.size,
+            reading = allBooks.count { it.isOpened && !it.isFinished },
+            finished = allBooks.count { it.isFinished },
+        )
+    }
+    val continueBook = remember(allBooks) {
+        allBooks.filter { it.isOpened && !it.isFinished }.maxByOrNull { it.lastOpenedAt }
+    }
+
+    val onMenuItemClick: (MenuItem) -> Unit = { item ->
+        scope.launch { drawerState.close() }
+        when (item) {
+            MenuItem.Shelf -> Unit
+            MenuItem.ContinueReading ->
+                if (continueBook != null) onOpenBook(continueBook)
+                else scope.launch { snackbarHostState.showSnackbar("Open a book to start reading") }
+            MenuItem.About -> showAbout = true
+            MenuItem.Favorites,
+            MenuItem.Collections,
+            MenuItem.Settings,
+            MenuItem.Help -> scope.launch { snackbarHostState.showSnackbar("${item.label} is coming soon") }
+        }
+    }
 
     val pickPdfs = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -90,57 +136,84 @@ fun ShelfScreen(
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("My Shelf")
-                            user?.let {
-                                Text(
-                                    "Hi, ${it.name}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { viewModel.logout(onLoggedOut) }) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Log out")
-                        }
-                    },
-                )
-                if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { pickPdfs.launch(arrayOf("application/pdf")) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("Add PDF") },
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            AppDrawer(
+                user = user,
+                stats = stats,
+                selected = MenuItem.Shelf,
+                continueReadingTitle = continueBook?.title,
+                onItemClick = onMenuItemClick,
+                onLogout = {
+                    scope.launch { drawerState.close() }
+                    viewModel.logout(onLoggedOut)
+                },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        val current = books
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when {
-                current == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                current.isEmpty() -> EmptyShelf()
-                else -> Bookshelf(
-                    books = current,
-                    coverFile = viewModel::coverFile,
-                    onOpen = onOpenBook,
-                    onLongPress = { pendingRemoval = it },
+    ) {
+        Scaffold(
+            topBar = {
+                Column {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text("My Shelf")
+                                user?.let {
+                                    Text(
+                                        "Hi, ${it.name}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Filled.Menu, contentDescription = "Open menu")
+                            }
+                        },
+                    )
+                    if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { pickPdfs.launch(arrayOf("application/pdf")) },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("Add PDF") },
                 )
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            val current = books
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when {
+                    current == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    current.isEmpty() -> EmptyShelf()
+                    else -> Bookshelf(
+                        books = current,
+                        coverFile = viewModel::coverFile,
+                        onOpen = onOpenBook,
+                        onLongPress = { pendingRemoval = it },
+                    )
+                }
             }
         }
+    }
+
+    if (showAbout) {
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+            title = { Text("Library") },
+            text = { Text("Version 1.0\n\nYour personal shelf for PDFs stored on this device.") },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("OK") } },
+        )
     }
 
     pendingRemoval?.let { book ->
@@ -295,6 +368,23 @@ private fun BookCover(book: Book, cover: File, onClick: () -> Unit, onLongClick:
                 .align(Alignment.Center)
                 .padding(8.dp),
         )
+        ReadingBadge(book, Modifier.align(Alignment.TopEnd).padding(6.dp))
+        if (book.isOpened) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillWidth()
+                    .height(4.dp)
+                    .background(Color.Black.copy(alpha = 0.25f))
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillWidth(book.progress.coerceIn(0f, 1f))
+                        .background(if (book.isFinished) Sage else AmberLight)
+                )
+            }
+        }
         // Spine highlight on the left edge
         Box(
             Modifier
@@ -306,6 +396,37 @@ private fun BookCover(book: Book, cover: File, onClick: () -> Unit, onLongClick:
                     )
                 )
         )
+    }
+}
+
+@Composable
+private fun ReadingBadge(book: Book, modifier: Modifier = Modifier) {
+    val (label, background) = when {
+        !book.isOpened -> "NEW" to Amber
+        book.isFinished -> "Done" to Sage
+        else -> "${(book.progress * 100).toInt().coerceIn(0, 99)}%" to Color.Black.copy(alpha = 0.65f)
+    }
+    Surface(shape = RoundedCornerShape(50), color = background, modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        ) {
+            if (book.isFinished) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.size(2.dp))
+            }
+            Text(
+                label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }
 

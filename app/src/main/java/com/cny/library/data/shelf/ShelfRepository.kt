@@ -28,7 +28,23 @@ data class Book(
     val title: String,
     val pageCount: Int,
     val addedAt: Long,
-)
+    /** Where the reader left off: page index and how far down that page (0..1). */
+    val lastPage: Int = 0,
+    val lastPageOffset: Float = 0f,
+    /** How much of the book has been read, 0..1. */
+    val progress: Float = 0f,
+    /** 0 if the book has never been opened. */
+    val lastOpenedAt: Long = 0L,
+) {
+    val isOpened: Boolean get() = lastOpenedAt > 0L
+    val isFinished: Boolean get() = progress >= FINISHED_THRESHOLD
+
+    companion object {
+        const val FINISHED_THRESHOLD = 0.995f
+    }
+}
+
+data class ReadingPosition(val page: Int, val pageOffset: Float, val progress: Float)
 
 /**
  * Stores PDFs the user adds. Each picked PDF is copied into app-private storage so it
@@ -98,6 +114,25 @@ class ShelfRepository(private val context: Context) {
         }
     }
 
+    /** Persists where the user is in a book. Fire-and-forget so it also works from onCleared. */
+    fun saveReadingPosition(id: String, position: ReadingPosition) {
+        scope.launch {
+            mutex.withLock {
+                val current = _books.value ?: readIndex()
+                val updated = current.map {
+                    if (it.id != id) it else it.copy(
+                        lastPage = position.page,
+                        lastPageOffset = position.pageOffset.coerceIn(0f, 1f),
+                        progress = position.progress.coerceIn(0f, 1f),
+                        lastOpenedAt = System.currentTimeMillis(),
+                    )
+                }
+                writeIndex(updated)
+                _books.value = updated
+            }
+        }
+    }
+
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val updated = (_books.value ?: readIndex()).filterNot { it.id == id }
@@ -139,6 +174,10 @@ class ShelfRepository(private val context: Context) {
                     title = o.getString("title"),
                     pageCount = o.optInt("pageCount"),
                     addedAt = o.optLong("addedAt"),
+                    lastPage = o.optInt("lastPage"),
+                    lastPageOffset = o.optDouble("lastPageOffset", 0.0).toFloat(),
+                    progress = o.optDouble("progress", 0.0).toFloat(),
+                    lastOpenedAt = o.optLong("lastOpenedAt"),
                 )
             }.filter { pdfFile(it.id).exists() }
         }.getOrDefault(emptyList())
@@ -153,6 +192,10 @@ class ShelfRepository(private val context: Context) {
                     .put("title", b.title)
                     .put("pageCount", b.pageCount)
                     .put("addedAt", b.addedAt)
+                    .put("lastPage", b.lastPage)
+                    .put("lastPageOffset", b.lastPageOffset.toDouble())
+                    .put("progress", b.progress.toDouble())
+                    .put("lastOpenedAt", b.lastOpenedAt)
             )
         }
         val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")

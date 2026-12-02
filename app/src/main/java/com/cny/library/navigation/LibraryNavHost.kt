@@ -75,7 +75,11 @@ fun LibraryNavHost(container: AppContainer) {
         ) {
             ReaderScreen(
                 viewModel = viewModel {
-                    ReaderViewModel(createSavedStateHandle(), container.shelfRepository)
+                    ReaderViewModel(
+                        createSavedStateHandle(),
+                        container.shelfRepository,
+                        container.readerPreferences,
+                    )
                 },
                 onBack = { navController.popBackStack() },
             )

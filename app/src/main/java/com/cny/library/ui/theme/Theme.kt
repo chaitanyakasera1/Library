@@ -23,6 +23,11 @@ private val DarkColorScheme = darkColorScheme(
     background = Ink,
     surface = Ink,
     surfaceVariant = InkVariant,
+    surfaceContainerLowest = Color(0xFF15120F),
+    surfaceContainerLow = Color(0xFF221E1A),
+    surfaceContainer = Color(0xFF26221E),
+    surfaceContainerHigh = Color(0xFF312C27),
+    surfaceContainerHighest = Color(0xFF3C3631),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -37,6 +42,11 @@ private val LightColorScheme = lightColorScheme(
     background = Parchment,
     surface = Parchment,
     surfaceVariant = ParchmentDim,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF7F0E8),
+    surfaceContainer = Color(0xFFF3EBE2),
+    surfaceContainerHigh = Color(0xFFEEE4D9),
+    surfaceContainerHighest = Color(0xFFE8DDD1),
 )
 
 @Composable
